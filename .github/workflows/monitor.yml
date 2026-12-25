@@ -1,1 +1,55 @@
+name: Sync task 05
+
+on:
+  schedule:
+    - cron: '*/1 * * * *'
+  workflow_dispatch:
+
+jobs:
+  check-blobs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Consultar datos y comprobar cambios
+        env:
+          TARGET_DID: ${{ secrets.TARGET_DID }}
+        run: |
+          SLASH="/"
+          BASE_PLC="https://plc.directory"
+          PLC_URL="${BASE_PLC}${SLASH}${TARGET_DID}"
+          PDS=$(curl -s "$PLC_URL" | jq -r '.service[0].serviceEndpoint')
+          echo "Servidor detectado: $PDS"
+
+          API_URL="${PDS}/xrpc/com.atproto.sync.listBlobs?did=${TARGET_DID}&limit=1000"
+          curl -s "$API_URL" | jq -S '.' > blobs_actual.json
+
+          if grep -q '"error"' blobs_actual.json || [ ! -s blobs_actual.json ]; then
+            cat blobs_actual.json
+            exit 1
+          fi
+
+          if [ ! -f blobs.json ] || grep -q '"error"' blobs.json || [ ! -s blobs.json ]; then
+            cp blobs_actual.json blobs.json
+            git config user.name "Sync Bot"
+            git config user.email "bot@https://github.com"
+            git add blobs.json
+            git commit -m "Update state"
+            git push
+            exit 0
+          fi
+
+          if ! diff -q blobs.json blobs_actual.json > /dev/null; then
+            echo "Cambio detectado"
+            cp blobs_actual.json blobs.json
+            git config user.name "Sync Bot"
+            git config user.email "bot@https://github.com"
+            git add blobs.json
+            git commit -m "Update state"
+            git push
+            exit 1
+          else
+            echo "Sin cambios."
+          fi
 
